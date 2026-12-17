@@ -54,6 +54,10 @@ let wxt; try { wxt = localStorage.getItem("wxTheme"); } catch (e) {} applyTheme(
   .ygrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 1rem; }
   .ymonth { display: grid; gap: .3rem; align-content: start; padding: .5rem .6rem; background: var(--cell); border: 1px solid var(--line); border-radius: 5px; }
   .yhead { justify-self: start; padding: .1rem .4rem; font-weight: 600; color: var(--strong); background: transparent !important; border: 0 !important; box-shadow: none !important; } .yhead:hover { text-decoration: underline; color: var(--accent); }
+  .day .p.snow { color: var(--snowc, #8f6bd8); font-weight: 600; }
+  .snowbar { display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; justify-content: center; padding: .45rem .8rem; background: var(--cell); border: 1px solid var(--line); border-radius: 5px; font-size: .9rem; }
+  .snowbar span { color: var(--muted); } .snowbar b { color: var(--strong); font-weight: 600; font-variant-numeric: tabular-nums; } .snowbar .ttl { color: var(--strong); }
+  :root[data-theme=light] { --snowc: #5a37b0; } :root[data-theme=classic], :root[data-theme=mac] { --snowc: #6a3fd0; } :root[data-theme=retro] { --snowc: #b6ff6a; }
   .yh { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; } .ytot { font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
   .dots { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
   .dots i { aspect-ratio: 1; }
@@ -177,6 +181,7 @@ let wxt; try { wxt = localStorage.getItem("wxTheme"); } catch (e) {} applyTheme(
 
   <div class="card" id="cal" hidden>
     <div class="nav"><button id="prev" aria-label="Previous month">‹</button><b id="title"></b><button id="next" aria-label="Next month">›</button></div>
+    <div class="snowbar" id="snowbar" aria-label="Snowfall totals"></div>
     <div class="controls" id="colorRow" hidden><label>Color dots by <select id="colorBy"><option value="temp">High temperature</option><option value="cond">Conditions</option><option value="rain">Rainfall</option><option value="snow">Snowfall</option><option value="wind">Max wind</option></select></label></div>
     <div class="grid" id="grid"></div>
     <div class="ygrid" id="ygrid" hidden></div>
@@ -284,10 +289,10 @@ async function draw() {
   $("prev").setAttribute("aria-label", yr ? "Previous year" : "Previous month"); $("next").setAttribute("aria-label", yr ? "Next year" : "Next month");
   $("vM").classList.toggle("on", !yr); $("vY").classList.toggle("on", yr);
   $("msg").textContent = "Loading…"; $("msg").className = "hint";
-  let failed = false; try { await (yr ? loadRange(st.y, 0, 11) : loadRange(st.y, st.m, st.m)); } catch (e) { failed = true; $("msg").textContent = "Couldn't load weather: " + e.message; $("msg").className = "err"; }
+  let failed = false; try { await loadRange(st.y, 0, 11); } catch (e) { failed = true; $("msg").textContent = "Couldn't load weather: " + e.message; $("msg").className = "err"; }
   if (tok !== st.tok) return;   // the user moved on while this was loading
   if (!failed) $("msg").textContent = "";
-  drawPast();
+  drawPast(); renderSnow(); loadSeason(tok);
   const today = new Date(), used = new Set(), isToday = (m, d) => today.getFullYear() === st.y && today.getMonth() === m && today.getDate() === d;
   const get = (m, d) => { const x = (st.cache[mkey(st.y, m)] || {})[d]; return x && x.hi != null ? x : null; };
   if (!yr) {
@@ -298,7 +303,7 @@ async function draw() {
       const x = get(st.m, d), k = x ? kind(x.code, x.snow) : null, e = document.createElement("div");
       e.className = "day" + (k ? "" : " nodata") + (isToday(st.m, d) ? " today" : "");
       if (k) { used.add(k); e.dataset.d = d; e.dataset.m = st.m; e.tabIndex = 0; }
-      e.innerHTML = `<span class="n">${d}</span>` + (k ? icon(k) + `<div class="t"><span class="hi">${Math.round(x.hi)}°</span><span class="lo">${Math.round(x.lo)}°</span></div>` + (x.rain > 0.01 || x.snow > 0.01 ? `<span class="p">${x.snow > 0.01 && k === "snow" ? "❄ " + (+x.snow).toFixed(1) : "💧 " + (+x.rain).toFixed(st.unit === "F" ? 2 : 1)}</span>` : "") : `<span></span><span class="hint">–</span>`);
+      e.innerHTML = `<span class="n">${d}</span>` + (k ? icon(k) + `<div class="t"><span class="hi">${Math.round(x.hi)}°</span><span class="lo">${Math.round(x.lo)}°</span></div>` + (x.snow > 0.01 ? `<span class="p snow" title="Snowfall">❄ ${(+x.snow).toFixed(1)}</span>` : x.rain > 0.01 ? `<span class="p">💧 ${(+x.rain).toFixed(st.unit === "F" ? 2 : 1)}</span>` : "") : `<span></span><span class="hint">–</span>`);
       g.append(e);
     }
     $("legend").innerHTML = [...used].map(k => `<span>${icon(k)}${ICONS[k].label}</span>`).join("");
@@ -364,6 +369,25 @@ async function drawPast() {
     + (me ? ` ${y} was ${Math.abs(Math.round(me.x.hi - avg))}° ${me.x.hi >= avg ? "warmer" : "cooler"} than that average.` : "");
 }
 $("pickDate").onchange = e => { const v = e.target.value.split("-").map(Number); if (v.length === 3 && v[0]) { st.pick = { y: v[0], m: v[1] - 1, d: v[2] }; drawPast(); } };
+// --- snowfall totals strip
+const sumSnow = (y, m0, m1) => { let t = 0, n = 0, best = -1, bm = 0; for (let m = m0; m <= m1; m++) { let mt = 0; Object.values(st.cache[mkey(y, m)] || {}).forEach(x => { const v = +x.snow || 0; mt += v; if (v >= (st.unit === "F" ? 0.1 : 0.25)) n++; }); t += mt; if (mt > best) { best = mt; bm = m; } } return { t, n, bm, best }; };
+function renderSnow() {
+  if (!st.loc) return;
+  const f = st.unit === "F", fmt = v => v < 0.05 ? "none" : v.toFixed(1) + (f ? " in" : " cm"), ok = (y, m0, m1) => { for (let m = m0; m <= m1; m++) if (!st.cache[mkey(y, m)]) return false; return true; };
+  const yr = st.view === "year";
+  const season = yr ? st.y - 1 : (st.m >= 6 ? st.y : st.y - 1);   // a snow season runs July to June; the year view shows the winter that ended that year
+  const seasonTot = ok(season, 6, 11) && ok(season + 1, 0, 5) ? fmt(sumSnow(season, 6, 11).t + sumSnow(season + 1, 0, 5).t) : "…";
+  const yt = sumSnow(st.y, 0, 11), parts = [];
+  if (yr) parts.push(`<b class="ttl">❄ Snowfall ${st.y}</b>`, `<span>Year <b>${fmt(yt.t)}</b></span>`, `<span>Snowy days <b>${yt.n}</b></span>`, yt.best >= 0.05 ? `<span>Snowiest month <b>${MONTHS[yt.bm]} ${fmt(yt.best)}</b></span>` : "");
+  else parts.push(`<b class="ttl">❄ Snowfall</b>`, `<span>${MONTHS[st.m]} <b>${fmt(sumSnow(st.y, st.m, st.m).t)}</b></span>`, `<span>${st.y} so far <b>${fmt(yt.t)}</b></span>`);
+  parts.push(`<span>Season ${season}–${String(season + 1).slice(2)} <b>${seasonTot}</b></span>`);
+  $("snowbar").innerHTML = parts.join("");
+}
+async function loadSeason(tok) {   // the season spans two calendar years: fetch whichever one isn't loaded yet
+  const season = st.view === "year" ? st.y - 1 : (st.m >= 6 ? st.y : st.y - 1);
+  try { await loadRange(season, 0, 11); await loadRange(season + 1, 0, 11); } catch (e) { return; }
+  if (tok === st.tok) renderSnow();
+}
 function tip(e) {
   const t = $("tip"), d = e.target.closest && e.target.closest("[data-d]"), x = d && (st.cache[mkey(st.y, +d.dataset.m)] || {})[d.dataset.d];
   if (!x) { t.hidden = true; return; }
