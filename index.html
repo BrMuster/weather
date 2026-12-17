@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src https://archive-api.open-meteo.com https://geocoding-api.open-meteo.com; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weather Calendar</title>
+<script>let t; try { t = localStorage.getItem("wxTheme"); } catch (e) {} document.documentElement.dataset.theme = t === "light" ? "light" : "dark";</script>
+<style>
+  :root { --bg: #1b2838; --panel: #16202d; --line: #2a3a4d; --text: #c6d4df; --muted: #8f98a0; --accent: #1a9fff; --strong: #fff; --cell: #0e141b; --hot: #ff8a5c; --cold: #5cc2ff; }
+  :root[data-theme=light] { --bg: #d4d4d4; --panel: #e0e0e0; --line: #8c8c8c; --text: #000; --muted: #3d3d3d; --accent: #1f5fbf; --strong: #000; --cell: #f4f4f4; --hot: #b3400f; --cold: #0b5fa8; }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  body { min-height: 100vh; padding: 1.5rem; background: var(--bg); color: var(--text); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+  :root[data-theme=light] body { font: 13px/1.45 Tahoma, "Segoe UI", Verdana, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; display: grid; gap: 1rem; }
+  h1 { font-weight: 500; font-size: 1.8rem; color: var(--strong); }
+  .sub, .hint { color: var(--muted); }
+  .pagehead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; }
+  .card { padding: 1rem 1.2rem; background: var(--panel); border-radius: 6px; display: grid; gap: .8rem; }
+  :root[data-theme=light] .card { border: 1px solid #7a7a7a; border-radius: 3px; box-shadow: 2px 2px 0 #00000026; }
+  .controls { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; }
+  select, input[type=text] { font: inherit; padding: .4rem .6rem; color: var(--text); background: var(--cell); border: 1px solid var(--line); border-radius: 4px; }
+  input[type=text] { width: 14rem; }
+  button { font: inherit; padding: .45rem .9rem; color: var(--text); background: #ffffff14; border: 0; border-radius: 4px; cursor: pointer; transition: background .15s, transform .1s; }
+  :root[data-theme=light] button { background: linear-gradient(#f2f2f2, #cdcdcd); border: 1px solid #7a7a7a; }
+  button:hover:not(:disabled) { background: #ffffff2b; } :root[data-theme=light] button:hover:not(:disabled) { background: #fff; }
+  button:active:not(:disabled) { transform: scale(.97); } button:disabled { opacity: .4; cursor: not-allowed; }
+  button.on { color: var(--strong); box-shadow: inset 0 -3px 0 var(--accent); }
+  .seg { display: inline-flex; gap: 2px; }
+  .nav { display: flex; align-items: center; justify-content: center; gap: .8rem; }
+  .nav b { min-width: 11rem; text-align: center; font-weight: 500; font-size: 1.25rem; color: var(--strong); }
+  .results { display: grid; gap: .2rem; }
+  .results button { text-align: left; }
+  .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+  .dow { text-align: center; color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; padding-bottom: .2rem; }
+  .day { position: relative; min-height: 6.4rem; padding: .35rem .4rem; background: var(--cell); border: 1px solid var(--line); border-radius: 5px; display: grid; grid-template-rows: auto 1fr auto; justify-items: center; transition: border-color .15s, transform .15s; }
+  .day:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .day.blank { background: transparent; border-color: transparent; }
+  .day.nodata { opacity: .45; }
+  .day .n { justify-self: start; font-size: .75rem; color: var(--muted); }
+  .day svg { width: 2.6rem; height: 2.6rem; align-self: center; }
+  .day .t { display: flex; gap: .5rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .day .hi { color: var(--hot); } .day .lo { color: var(--cold); }
+  .day .p { position: absolute; right: .4rem; top: .3rem; font-size: .7rem; color: var(--cold); }
+  .day.today { border-color: var(--accent); }
+  #tip { position: fixed; z-index: 5; pointer-events: none; padding: .5rem .7rem; background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; box-shadow: 0 8px 22px #0008; font-size: .85rem; max-width: 15rem; }
+  #tip b { color: var(--strong); display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: .3rem 1rem; color: var(--muted); font-size: .8rem; }
+  .legend span { display: inline-flex; align-items: center; gap: .3rem; } .legend svg { width: 1.3rem; height: 1.3rem; }
+  .err { color: #ff5a7a; }
+  @media (max-width: 640px) { body { padding: .7rem; } .day { min-height: 4.6rem; } .day svg { width: 1.8rem; height: 1.8rem; } .day .t { font-size: .75rem; gap: .25rem; } .day .p { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .day, button { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="pagehead">
+    <div><h1>Weather Calendar</h1><div class="sub" id="place">Pick a place to see how the weather was, day by day.</div></div>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="Units"><button id="uF" class="on">°F</button><button id="uC">°C</button></div>
+      <button id="theme">Light / Dark</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <form class="controls" id="search" onsubmit="return false">
+      <input type="text" id="q" placeholder="City or town…" aria-label="City or town" autocomplete="off">
+      <button id="go">Search</button>
+      <span class="hint" id="msg"></span>
+    </form>
+    <div class="results" id="results"></div>
+  </div>
+
+  <div class="card" id="cal" hidden>
+    <div class="nav"><button id="prev" aria-label="Previous month">‹</button><b id="title"></b><button id="next" aria-label="Next month">›</button></div>
+    <div class="grid" id="grid"></div>
+    <div class="legend" id="legend"></div>
+    <div class="hint">Data: Open-Meteo historical archive. The last few days may not be available yet. Hover or tap a day for details.</div>
+  </div>
+</main>
+<div id="tip" hidden></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const GEO = "https://geocoding-api.open-meteo.com/v1/search", ARCH = "https://archive-api.open-meteo.com/v1/archive";
+const st = { loc: null, unit: "F", y: 0, m: 0, cache: {} };   // cache: "lat,lon,unit,YYYY-MM" -> array of days
+
+// --- icons: small inline SVGs, drawn with currentColor-free fixed colours so they read on both themes
+const CLOUD = '<path d="M17 38h26a9 9 0 0 0 1.5-17.9A12 12 0 0 0 21 18a10 10 0 0 0-4 20z" fill="#9fb3c8" stroke="#6f8399" stroke-width="1.5"/>';
+const DARKCLOUD = '<path d="M17 36h26a9 9 0 0 0 1.5-17.9A12 12 0 0 0 21 16a10 10 0 0 0-4 20z" fill="#74879b" stroke="#52667a" stroke-width="1.5"/>';
+const SUN = (x, y, r) => `<g stroke="#ffc13b" stroke-width="2.5" stroke-linecap="round">${[0,45,90,135,180,225,270,315].map(a => { const c = Math.cos(a*Math.PI/180), s = Math.sin(a*Math.PI/180); return `<line x1="${x+c*(r+3)}" y1="${y+s*(r+3)}" x2="${x+c*(r+8)}" y2="${y+s*(r+8)}"/>`; }).join("")}</g><circle cx="${x}" cy="${y}" r="${r}" fill="#ffc13b"/>`;
+const drops = (n, long) => Array.from({ length: n }, (_, i) => `<line x1="${22 + i*10}" y1="42" x2="${19 + i*10}" y2="${long ? 54 : 49}" stroke="#4aa3ff" stroke-width="3" stroke-linecap="round"/>`).join("");
+const flake = x => `<g stroke="#e8f4ff" stroke-width="2" stroke-linecap="round"><line x1="${x}" y1="44" x2="${x}" y2="54"/><line x1="${x-4.5}" y1="46.5" x2="${x+4.5}" y2="51.5"/><line x1="${x-4.5}" y1="51.5" x2="${x+4.5}" y2="46.5"/></g>`;
+const ICONS = {
+  clear:   { label: "Clear",         svg: SUN(32, 32, 11) },
+  partly:  { label: "Partly cloudy", svg: SUN(22, 22, 8) + '<g transform="translate(4 6)">' + CLOUD + "</g>" },
+  cloudy:  { label: "Overcast",      svg: CLOUD },
+  fog:     { label: "Fog",           svg: CLOUD + '<g stroke="#9fb3c8" stroke-width="3" stroke-linecap="round"><line x1="14" y1="46" x2="50" y2="46"/><line x1="20" y1="53" x2="46" y2="53"/></g>' },
+  drizzle: { label: "Drizzle",       svg: CLOUD + drops(3, false) },
+  rain:    { label: "Rain",          svg: DARKCLOUD + drops(4, true) },
+  snow:    { label: "Snow",          svg: CLOUD + flake(24) + flake(40) },
+  storm:   { label: "Thunderstorm",  svg: DARKCLOUD + '<polygon points="34,38 26,50 32,50 29,60 41,45 34,45 38,38" fill="#ffd23b" stroke="#c99a00" stroke-width="1"/>' },
+};
+const icon = k => `<svg viewBox="0 0 64 64" role="img" aria-label="${ICONS[k].label}">${ICONS[k].svg}</svg>`;
+function kind(c, snow) {   // WMO weather code -> icon key
+  if (c == null) return null;
+  if (c >= 95) return "storm";
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return "snow";
+  if (c >= 61 && c <= 67 || c >= 80 && c <= 82) return snow > 0.1 ? "snow" : "rain";
+  if (c >= 51 && c <= 57) return "drizzle";
+  if (c === 45 || c === 48) return "fog";
+  if (c === 3) return "cloudy";
+  if (c === 1 || c === 2) return "partly";
+  return "clear";
+}
+
+// --- data
+const pad = n => String(n).padStart(2, "0");
+const ymd = (y, m, d) => `${y}-${pad(m + 1)}-${pad(d)}`;
+async function loadMonth() {
+  const { loc, unit, y, m } = st, key = `${loc.lat},${loc.lon},${unit},${y}-${m}`;
+  if (st.cache[key]) return st.cache[key];
+  const last = new Date(y, m + 1, 0).getDate();
+  const u = `${ARCH}?latitude=${loc.lat}&longitude=${loc.lon}&start_date=${ymd(y, m, 1)}&end_date=${ymd(y, m, last)}`
+    + `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max`
+    + `&temperature_unit=${unit === "F" ? "fahrenheit" : "celsius"}&precipitation_unit=${unit === "F" ? "inch" : "mm"}&wind_speed_unit=${unit === "F" ? "mph" : "kmh"}&timezone=auto`;
+  const r = await fetch(u); if (!r.ok) throw new Error("The weather service said " + r.status);
+  const j = await r.json(), d = j.daily || {}, out = {};
+  (d.time || []).forEach((t, i) => { out[+t.slice(8)] = { code: d.weather_code[i], hi: d.temperature_2m_max[i], lo: d.temperature_2m_min[i], rain: d.precipitation_sum[i], snow: d.snowfall_sum[i], wind: d.wind_speed_10m_max[i] }; });
+  return (st.cache[key] = out);
+}
+
+// --- drawing
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+async function draw() {
+  if (!st.loc) return;
+  $("cal").hidden = false; $("title").textContent = `${MONTHS[st.m]} ${st.y}`;
+  const g = $("grid"); g.textContent = "";
+  ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].forEach(d => { const e = document.createElement("div"); e.className = "dow"; e.textContent = d; g.append(e); });
+  $("msg").textContent = "Loading…"; $("msg").className = "hint";
+  let data; try { data = await loadMonth(); } catch (e) { $("msg").textContent = "Couldn't load weather: " + e.message; $("msg").className = "err"; data = {}; }
+  if (data !== st.cache[`${st.loc.lat},${st.loc.lon},${st.unit},${st.y}-${st.m}`] && Object.keys(data).length) return;
+  if (!$("msg").classList.contains("err")) $("msg").textContent = "";
+  const first = new Date(st.y, st.m, 1).getDay(), last = new Date(st.y, st.m + 1, 0).getDate(), today = new Date(), used = new Set();
+  for (let i = 0; i < first; i++) { const e = document.createElement("div"); e.className = "day blank"; g.append(e); }
+  for (let d = 1; d <= last; d++) {
+    const x = data[d], k = x && x.hi != null ? kind(x.code, x.snow) : null, e = document.createElement("div");
+    e.className = "day" + (k ? "" : " nodata") + (today.getFullYear() === st.y && today.getMonth() === st.m && today.getDate() === d ? " today" : "");
+    if (k) { used.add(k); e.dataset.d = d; e.tabIndex = 0; }
+    e.innerHTML = `<span class="n">${d}</span>` + (k ? icon(k) + `<div class="t"><span class="hi">${Math.round(x.hi)}°</span><span class="lo">${Math.round(x.lo)}°</span></div>` + (x.rain > 0.01 || x.snow > 0.01 ? `<span class="p">${x.snow > 0.01 && k === "snow" ? "❄ " + (+x.snow).toFixed(1) : "💧 " + (+x.rain).toFixed(st.unit === "F" ? 2 : 1)}</span>` : "") : `<span></span><span class="hint">–</span>`);
+    g.append(e);
+  }
+  $("legend").innerHTML = [...used].map(k => `<span>${icon(k)}${ICONS[k].label}</span>`).join("");
+  g._data = data;
+}
+function tip(e) {
+  const t = $("tip"), d = e.target.closest && e.target.closest(".day[data-d]"), x = d && $("grid")._data[d.dataset.d];
+  if (!x) { t.hidden = true; return; }
+  const f = st.unit === "F", k = kind(x.code, x.snow);
+  t.innerHTML = `<b>${MONTHS[st.m]} ${d.dataset.d}: ${ICONS[k].label}</b>High ${Math.round(x.hi)}°${st.unit} · Low ${Math.round(x.lo)}°${st.unit}<br>`
+    + `Precipitation ${(+x.rain).toFixed(f ? 2 : 1)} ${f ? "in" : "mm"}` + (x.snow > 0.01 ? `<br>Snowfall ${(+x.snow).toFixed(1)} ${f ? "in" : "cm"}` : "") + `<br>Max wind ${Math.round(x.wind)} ${f ? "mph" : "km/h"}`;
+  t.hidden = false;
+  const r = d.getBoundingClientRect(); t.style.left = Math.min(innerWidth - t.offsetWidth - 8, Math.max(8, r.left)) + "px"; t.style.top = (r.bottom + 6 + t.offsetHeight > innerHeight ? r.top - t.offsetHeight - 6 : r.bottom + 6) + "px";
+}
+$("grid").addEventListener("mouseover", tip); $("grid").addEventListener("click", tip); $("grid").addEventListener("focusin", tip);
+$("grid").addEventListener("mouseleave", () => $("tip").hidden = true); document.addEventListener("keydown", e => { if (e.key === "Escape") $("tip").hidden = true; });
+
+// --- search / controls
+async function search() {
+  const q = $("q").value.trim(); if (!q) return;
+  $("msg").className = "hint"; $("msg").textContent = "Searching…"; $("results").textContent = "";
+  try {
+    const r = await fetch(`${GEO}?name=${encodeURIComponent(q)}&count=6&language=en&format=json`), j = await r.json();
+    if (!j.results || !j.results.length) { $("msg").textContent = "No places found."; return; }
+    $("msg").textContent = "";
+    if (j.results.length === 1) return pick(j.results[0]);
+    j.results.forEach(p => { const b = document.createElement("button"); b.textContent = [p.name, p.admin1, p.country].filter(Boolean).join(", "); b.onclick = () => pick(p); $("results").append(b); });
+  } catch (e) { $("msg").textContent = "Search failed: " + e.message; $("msg").className = "err"; }
+}
+function pick(p, keepDate) {
+  st.loc = { lat: +p.latitude.toFixed(3), lon: +p.longitude.toFixed(3), name: [p.name, p.admin1, p.country].filter(Boolean).join(", ") };
+  $("place").textContent = st.loc.name; $("results").textContent = "";
+  try { localStorage.setItem("wxLoc", JSON.stringify(st.loc)); } catch (e) {}
+  if (!keepDate) { const n = new Date(); n.setDate(n.getDate() - 7); st.y = n.getFullYear(); st.m = n.getMonth(); }
+  draw();
+}
+function step(n) { st.m += n; if (st.m < 0) { st.m = 11; st.y--; } if (st.m > 11) { st.m = 0; st.y++; } draw(); }
+$("go").onclick = search; $("q").addEventListener("keydown", e => { if (e.key === "Enter") search(); });
+$("prev").onclick = () => step(-1); $("next").onclick = () => step(1);
+function unit(u) { st.unit = u; $("uF").classList.toggle("on", u === "F"); $("uC").classList.toggle("on", u === "C"); draw(); }
+$("uF").onclick = () => unit("F"); $("uC").onclick = () => unit("C");
+$("theme").onclick = () => { const l = document.documentElement.dataset.theme !== "light"; document.documentElement.dataset.theme = l ? "light" : "dark"; try { localStorage.setItem("wxTheme", l ? "light" : "dark"); } catch (e) {} };
+try { const s = JSON.parse(localStorage.getItem("wxLoc")); if (s && isFinite(s.lat)) { const n = new Date(); n.setDate(n.getDate() - 7); st.y = n.getFullYear(); st.m = n.getMonth(); st.loc = s; $("place").textContent = s.name; draw(); } } catch (e) {}
+</script>
+</body>
+</html>
