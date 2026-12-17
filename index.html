@@ -123,7 +123,9 @@ const ymd = (y, m, d) => `${y}-${pad(m + 1)}-${pad(d)}`;
 async function loadMonth() {
   const { loc, unit, y, m } = st, key = `${loc.lat},${loc.lon},${unit},${y}-${m}`;
   if (st.cache[key]) return st.cache[key];
-  const last = new Date(y, m + 1, 0).getDate();
+  const now = new Date(), nowD = ymd(now.getFullYear(), now.getMonth(), now.getDate());
+  if (ymd(y, m, 1) > nowD) return (st.cache[key] = {});   // a month that hasn't started has no history
+  let last = new Date(y, m + 1, 0).getDate(); if (ymd(y, m, last) > nowD) last = now.getDate();   // ask only up to today
   const u = `${ARCH}?latitude=${loc.lat}&longitude=${loc.lon}&start_date=${ymd(y, m, 1)}&end_date=${ymd(y, m, last)}`
     + `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max`
     + `&temperature_unit=${unit === "F" ? "fahrenheit" : "celsius"}&precipitation_unit=${unit === "F" ? "inch" : "mm"}&wind_speed_unit=${unit === "F" ? "mph" : "kmh"}&timezone=auto`;
