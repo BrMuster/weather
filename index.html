@@ -49,6 +49,18 @@
   #tip b { color: var(--strong); display: block; }
   .legend { display: flex; flex-wrap: wrap; gap: .3rem 1rem; color: var(--muted); font-size: .8rem; }
   .legend span { display: inline-flex; align-items: center; gap: .3rem; } .legend svg { width: 1.3rem; height: 1.3rem; }
+  .ygrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 1rem; }
+  .ymonth { display: grid; gap: .3rem; align-content: start; padding: .5rem .6rem; background: var(--cell); border: 1px solid var(--line); border-radius: 5px; }
+  .yhead { justify-self: start; padding: .1rem .4rem; font-weight: 600; color: var(--strong); background: transparent !important; border: 0 !important; box-shadow: none !important; } .yhead:hover { text-decoration: underline; color: var(--accent); }
+  .dots { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .dots i { aspect-ratio: 1; }
+  .dot { display: block; aspect-ratio: 1; border-radius: 50%; box-shadow: inset 0 0 0 1px #00000052; transition: transform .12s; }
+  .dot[data-d]:hover, .dot[data-d]:focus-visible { transform: scale(1.35); outline: 2px solid var(--accent); outline-offset: 1px; }
+  .dot.nodata { background: transparent; box-shadow: inset 0 0 0 1px var(--line); opacity: .5; }
+  .dot.today { outline: 2px solid var(--strong); outline-offset: 1px; }
+  .legend .sw { display: inline-block; width: .9rem; height: .9rem; border-radius: 50%; box-shadow: inset 0 0 0 1px #00000052; }
+  .legend .ramp { display: inline-block; width: 9rem; height: .7rem; border-radius: 4px; }
+  .controls label { display: inline-flex; align-items: center; gap: .5rem; }
   .err { color: #ff5a7a; }
   @media (max-width: 640px) { body { padding: .7rem; } .day { min-height: 4.6rem; } .day svg { width: 1.8rem; height: 1.8rem; } .day .t { font-size: .75rem; gap: .25rem; } .day .p { display: none; } }
   @media (prefers-reduced-motion: reduce) { .day, button { transition: none; } }
@@ -60,6 +72,7 @@
     <div><h1>Weather Calendar</h1><div class="sub" id="place">Pick a place to see how the weather was, day by day.</div></div>
     <div class="controls">
       <div class="seg" role="group" aria-label="Units"><button id="uF" class="on">°F</button><button id="uC">°C</button></div>
+      <div class="seg" role="group" aria-label="View"><button id="vM" class="on">Month</button><button id="vY">Year</button></div>
       <button id="theme">Light / Dark</button>
     </div>
   </div>
@@ -75,7 +88,9 @@
 
   <div class="card" id="cal" hidden>
     <div class="nav"><button id="prev" aria-label="Previous month">‹</button><b id="title"></b><button id="next" aria-label="Next month">›</button></div>
+    <div class="controls" id="colorRow" hidden><label>Color dots by <select id="colorBy"><option value="temp">High temperature</option><option value="cond">Conditions</option></select></label></div>
     <div class="grid" id="grid"></div>
+    <div class="ygrid" id="ygrid" hidden></div>
     <div class="legend" id="legend"></div>
     <div class="hint">Data: Open-Meteo historical archive; the most recent days come from its forecast service and may be revised. Hover or tap a day for details.</div>
   </div>
@@ -86,7 +101,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const FORE = "https://api.open-meteo.com/v1/forecast", GEO = "https://geocoding-api.open-meteo.com/v1/search", ARCH = "https://archive-api.open-meteo.com/v1/archive";
-const st = { loc: null, unit: "F", y: 0, m: 0, cache: {} };   // cache: "lat,lon,unit,YYYY-MM" -> array of days
+const st = { loc: null, unit: "F", view: "month", color: "temp", tok: 0, y: 0, m: 0, cache: {} };   // cache: "lat,lon,unit,YYYY-m" -> { day: data }
 
 // --- icons: small inline SVGs, drawn with currentColor-free fixed colours so they read on both themes
 const CLOUD = '<path d="M17 38h26a9 9 0 0 0 1.5-17.9A12 12 0 0 0 21 18a10 10 0 0 0-4 20z" fill="#9fb3c8" stroke="#6f8399" stroke-width="1.5"/>';
@@ -120,69 +135,98 @@ function kind(c, snow) {   // WMO weather code -> icon key
 // --- data
 const pad = n => String(n).padStart(2, "0");
 const ymd = (y, m, d) => `${y}-${pad(m + 1)}-${pad(d)}`;
-async function loadMonth() {
-  const { loc, unit, y, m } = st, key = `${loc.lat},${loc.lon},${unit},${y}-${m}`;
-  if (st.cache[key]) return st.cache[key];
-  const now = new Date(), nowD = ymd(now.getFullYear(), now.getMonth(), now.getDate());
-  if (ymd(y, m, 1) > nowD) return (st.cache[key] = {});   // a month that hasn't started has no history
-  let last = new Date(y, m + 1, 0).getDate(); if (ymd(y, m, last) > nowD) last = now.getDate();   // ask only up to today
-  const u = `${ARCH}?latitude=${loc.lat}&longitude=${loc.lon}&start_date=${ymd(y, m, 1)}&end_date=${ymd(y, m, last)}`
-    + `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max`
-    + `&temperature_unit=${unit === "F" ? "fahrenheit" : "celsius"}&precipitation_unit=${unit === "F" ? "inch" : "mm"}&wind_speed_unit=${unit === "F" ? "mph" : "kmh"}&timezone=auto`;
-  const r = await fetch(u); if (!r.ok) throw new Error("The weather service said " + r.status);
-  const out = {}, fill = (d, replace) => (d.time || []).forEach((t, i) => {
-    if (+t.slice(0, 4) !== y || +t.slice(5, 7) - 1 !== m || d.temperature_2m_max[i] == null) return;
-    if (out[+t.slice(8)] && !replace) return;
-    out[+t.slice(8)] = { code: d.weather_code[i], hi: d.temperature_2m_max[i], lo: d.temperature_2m_min[i], rain: d.precipitation_sum[i], snow: d.snowfall_sum[i], wind: d.wind_speed_10m_max[i] };
-  });
-  fill((await r.json()).daily || {});
-  // the archive lags a few days behind: fill any recent gap from the forecast service's last week of observed-model data
-  const gapFrom = new Date(); gapFrom.setDate(gapFrom.getDate() - 10);
-  if (new Date(y, m + 1, 0) >= gapFrom) {
-    const missing = Array.from({ length: last }, (_, i) => i + 1).some(d => !out[d] && new Date(y, m, d) <= now);
-    if (missing) try {
-      const fu = `${FORE}?latitude=${loc.lat}&longitude=${loc.lon}&past_days=14&forecast_days=1&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max`
-        + `&temperature_unit=${unit === "F" ? "fahrenheit" : "celsius"}&precipitation_unit=${unit === "F" ? "inch" : "mm"}&wind_speed_unit=${unit === "F" ? "mph" : "kmh"}&timezone=auto`;
-      const fr = await fetch(fu); if (fr.ok) fill((await fr.json()).daily || {});
+const mkey = (y, m) => `${st.loc.lat},${st.loc.lon},${st.unit},${y}-${m}`;
+const DAILY = "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max";
+const unitQs = () => `&temperature_unit=${st.unit === "F" ? "fahrenheit" : "celsius"}&precipitation_unit=${st.unit === "F" ? "inch" : "mm"}&wind_speed_unit=${st.unit === "F" ? "mph" : "kmh"}&timezone=auto`;
+// Loads months m0..m1 of year y in one request and stores each month in st.cache as { dayOfMonth: {...} }
+async function loadRange(y, m0, m1) {
+  const ms = Array.from({ length: m1 - m0 + 1 }, (_, i) => m0 + i);
+  if (ms.every(m => st.cache[mkey(y, m)])) return;
+  const { loc } = st, k0 = mkey(y, m0), now = new Date(), nowD = ymd(now.getFullYear(), now.getMonth(), now.getDate());
+  const start = ymd(y, m0, 1); let end = ymd(y, m1, new Date(y, m1 + 1, 0).getDate());
+  const days = {}, put = d => (d.time || []).forEach((t, i) => { if (t >= start && t <= end && d.temperature_2m_max[i] != null && !days[t]) days[t] = { code: d.weather_code[i], hi: d.temperature_2m_max[i], lo: d.temperature_2m_min[i], rain: d.precipitation_sum[i], snow: d.snowfall_sum[i], wind: d.wind_speed_10m_max[i] }; });
+  if (start <= nowD) {   // a period that hasn't started has no history
+    if (end > nowD) end = nowD;   // ask only up to today
+    const r = await fetch(`${ARCH}?latitude=${loc.lat}&longitude=${loc.lon}&start_date=${start}&end_date=${end}&daily=${DAILY}${unitQs()}`);
+    if (!r.ok) throw new Error("The weather service said " + r.status);
+    put((await r.json()).daily || {});
+    // the archive lags a few days behind: fill any recent gap from the forecast service
+    const recent = []; for (let i = 0; i <= 10; i++) { const d = new Date(now); d.setDate(d.getDate() - i); const t = ymd(d.getFullYear(), d.getMonth(), d.getDate()); if (t >= start && t <= end) recent.push(t); }
+    if (recent.some(t => !days[t])) try {
+      const fr = await fetch(`${FORE}?latitude=${loc.lat}&longitude=${loc.lon}&past_days=14&forecast_days=1&daily=${DAILY}${unitQs()}`);
+      if (fr.ok) put((await fr.json()).daily || {});
     } catch (e) { /* the archive data is still shown */ }
   }
-  return (st.cache[key] = out);
+  ms.forEach(m => { st.cache[mkey(y, m)] = {}; });
+  Object.keys(days).forEach(t => { st.cache[mkey(y, +t.slice(5, 7) - 1)][+t.slice(8)] = days[t]; });
 }
 
 // --- drawing
 const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const CONDCOL = { clear: "#ffc13b", partly: "#f0e08a", cloudy: "#9fb3c8", fog: "#d3dbe2", drizzle: "#73baff", rain: "#2f7bff", snow: "#ffffff", storm: "#a06bff" };
+const TSTOPS = [[-10, [106, 75, 214]], [0, [63, 140, 255]], [10, [60, 199, 180]], [20, [242, 208, 75]], [30, [255, 138, 60]], [38, [224, 60, 60]]];   // high temperature in °C -> colour
+function tempCol(hi) {
+  const c = st.unit === "F" ? (hi - 32) * 5 / 9 : hi;
+  if (c <= TSTOPS[0][0]) return `rgb(${TSTOPS[0][1]})`;
+  for (let i = 1; i < TSTOPS.length; i++) if (c <= TSTOPS[i][0]) { const [a, ca] = TSTOPS[i - 1], [b, cb] = TSTOPS[i], f = (c - a) / (b - a); return `rgb(${ca.map((v, j) => Math.round(v + (cb[j] - v) * f))})`; }
+  return `rgb(${TSTOPS[TSTOPS.length - 1][1]})`;
+}
+const blank = () => { const e = document.createElement("div"); e.className = "day blank"; return e; };
 async function draw() {
   if (!st.loc) return;
-  $("cal").hidden = false; $("title").textContent = `${MONTHS[st.m]} ${st.y}`;
-  const g = $("grid"); g.textContent = "";
-  ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].forEach(d => { const e = document.createElement("div"); e.className = "dow"; e.textContent = d; g.append(e); });
+  const tok = ++st.tok, yr = st.view === "year";
+  $("cal").hidden = false; $("grid").hidden = yr; $("ygrid").hidden = !yr; $("colorRow").hidden = !yr;
+  $("title").textContent = yr ? String(st.y) : `${MONTHS[st.m]} ${st.y}`;
+  $("prev").setAttribute("aria-label", yr ? "Previous year" : "Previous month"); $("next").setAttribute("aria-label", yr ? "Next year" : "Next month");
+  $("vM").classList.toggle("on", !yr); $("vY").classList.toggle("on", yr);
   $("msg").textContent = "Loading…"; $("msg").className = "hint";
-  let data; try { data = await loadMonth(); } catch (e) { $("msg").textContent = "Couldn't load weather: " + e.message; $("msg").className = "err"; data = {}; }
-  if (data !== st.cache[`${st.loc.lat},${st.loc.lon},${st.unit},${st.y}-${st.m}`] && Object.keys(data).length) return;
-  if (!$("msg").classList.contains("err")) $("msg").textContent = "";
-  const first = new Date(st.y, st.m, 1).getDay(), last = new Date(st.y, st.m + 1, 0).getDate(), today = new Date(), used = new Set();
-  for (let i = 0; i < first; i++) { const e = document.createElement("div"); e.className = "day blank"; g.append(e); }
-  for (let d = 1; d <= last; d++) {
-    const x = data[d], k = x && x.hi != null ? kind(x.code, x.snow) : null, e = document.createElement("div");
-    e.className = "day" + (k ? "" : " nodata") + (today.getFullYear() === st.y && today.getMonth() === st.m && today.getDate() === d ? " today" : "");
-    if (k) { used.add(k); e.dataset.d = d; e.tabIndex = 0; }
-    e.innerHTML = `<span class="n">${d}</span>` + (k ? icon(k) + `<div class="t"><span class="hi">${Math.round(x.hi)}°</span><span class="lo">${Math.round(x.lo)}°</span></div>` + (x.rain > 0.01 || x.snow > 0.01 ? `<span class="p">${x.snow > 0.01 && k === "snow" ? "❄ " + (+x.snow).toFixed(1) : "💧 " + (+x.rain).toFixed(st.unit === "F" ? 2 : 1)}</span>` : "") : `<span></span><span class="hint">–</span>`);
-    g.append(e);
+  let failed = false; try { await (yr ? loadRange(st.y, 0, 11) : loadRange(st.y, st.m, st.m)); } catch (e) { failed = true; $("msg").textContent = "Couldn't load weather: " + e.message; $("msg").className = "err"; }
+  if (tok !== st.tok) return;   // the user moved on while this was loading
+  if (!failed) $("msg").textContent = "";
+  const today = new Date(), used = new Set(), isToday = (m, d) => today.getFullYear() === st.y && today.getMonth() === m && today.getDate() === d;
+  const get = (m, d) => { const x = (st.cache[mkey(st.y, m)] || {})[d]; return x && x.hi != null ? x : null; };
+  if (!yr) {
+    const g = $("grid"); g.textContent = "";
+    ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].forEach(d => { const e = document.createElement("div"); e.className = "dow"; e.textContent = d; g.append(e); });
+    for (let i = new Date(st.y, st.m, 1).getDay(); i > 0; i--) g.append(blank());
+    for (let d = 1, last = new Date(st.y, st.m + 1, 0).getDate(); d <= last; d++) {
+      const x = get(st.m, d), k = x ? kind(x.code, x.snow) : null, e = document.createElement("div");
+      e.className = "day" + (k ? "" : " nodata") + (isToday(st.m, d) ? " today" : "");
+      if (k) { used.add(k); e.dataset.d = d; e.dataset.m = st.m; e.tabIndex = 0; }
+      e.innerHTML = `<span class="n">${d}</span>` + (k ? icon(k) + `<div class="t"><span class="hi">${Math.round(x.hi)}°</span><span class="lo">${Math.round(x.lo)}°</span></div>` + (x.rain > 0.01 || x.snow > 0.01 ? `<span class="p">${x.snow > 0.01 && k === "snow" ? "❄ " + (+x.snow).toFixed(1) : "💧 " + (+x.rain).toFixed(st.unit === "F" ? 2 : 1)}</span>` : "") : `<span></span><span class="hint">–</span>`);
+      g.append(e);
+    }
+    $("legend").innerHTML = [...used].map(k => `<span>${icon(k)}${ICONS[k].label}</span>`).join("");
+  } else {
+    const g = $("ygrid"); g.textContent = "";
+    for (let m = 0; m < 12; m++) {
+      const box = document.createElement("div"); box.className = "ymonth";
+      const h = document.createElement("button"); h.className = "yhead"; h.textContent = MONTHS[m]; h.title = "Open " + MONTHS[m] + " as a month"; h.onclick = () => { st.m = m; st.view = "month"; draw(); };
+      const dots = document.createElement("div"); dots.className = "dots";
+      for (let i = new Date(st.y, m, 1).getDay(); i > 0; i--) dots.append(document.createElement("i"));
+      for (let d = 1, last = new Date(st.y, m + 1, 0).getDate(); d <= last; d++) {
+        const x = get(m, d), k = x ? kind(x.code, x.snow) : null, e = document.createElement("b");
+        e.className = "dot" + (k ? "" : " nodata") + (isToday(m, d) ? " today" : "");
+        if (k) { used.add(k); e.style.background = st.color === "cond" ? CONDCOL[k] : tempCol(x.hi); e.dataset.d = d; e.dataset.m = m; e.tabIndex = 0; e.setAttribute("aria-label", `${MONTHS[m]} ${d}: ${ICONS[k].label}, high ${Math.round(x.hi)}°${st.unit}`); }
+        dots.append(e);
+      }
+      box.append(h, dots); g.append(box);
+    }
+    $("legend").innerHTML = st.color === "cond" ? [...used].map(k => `<span><b class="sw" style="background:${CONDCOL[k]}"></b>${ICONS[k].label}</span>`).join("")
+      : `<span>High temperature</span><span class="ramp" style="background:linear-gradient(90deg,${TSTOPS.map(([c, rgb], i) => `rgb(${rgb}) ${Math.round(i / (TSTOPS.length - 1) * 100)}%`)})"></span><span>${st.unit === "F" ? "14°F" : "-10°C"}</span><span>→</span><span>${st.unit === "F" ? "100°F" : "38°C"}</span>`;
   }
-  $("legend").innerHTML = [...used].map(k => `<span>${icon(k)}${ICONS[k].label}</span>`).join("");
-  g._data = data;
 }
 function tip(e) {
-  const t = $("tip"), d = e.target.closest && e.target.closest(".day[data-d]"), x = d && $("grid")._data[d.dataset.d];
+  const t = $("tip"), d = e.target.closest && e.target.closest("[data-d]"), x = d && (st.cache[mkey(st.y, +d.dataset.m)] || {})[d.dataset.d];
   if (!x) { t.hidden = true; return; }
   const f = st.unit === "F", k = kind(x.code, x.snow);
-  t.innerHTML = `<b>${MONTHS[st.m]} ${d.dataset.d}: ${ICONS[k].label}</b>High ${Math.round(x.hi)}°${st.unit} · Low ${Math.round(x.lo)}°${st.unit}<br>`
+  t.innerHTML = `<b>${MONTHS[+d.dataset.m]} ${d.dataset.d}: ${ICONS[k].label}</b>High ${Math.round(x.hi)}°${st.unit} · Low ${Math.round(x.lo)}°${st.unit}<br>`
     + `Precipitation ${(+x.rain).toFixed(f ? 2 : 1)} ${f ? "in" : "mm"}` + (x.snow > 0.01 ? `<br>Snowfall ${(+x.snow).toFixed(1)} ${f ? "in" : "cm"}` : "") + `<br>Max wind ${Math.round(x.wind)} ${f ? "mph" : "km/h"}`;
   t.hidden = false;
   const r = d.getBoundingClientRect(); t.style.left = Math.min(innerWidth - t.offsetWidth - 8, Math.max(8, r.left)) + "px"; t.style.top = (r.bottom + 6 + t.offsetHeight > innerHeight ? r.top - t.offsetHeight - 6 : r.bottom + 6) + "px";
 }
-$("grid").addEventListener("mouseover", tip); $("grid").addEventListener("click", tip); $("grid").addEventListener("focusin", tip);
-$("grid").addEventListener("mouseleave", () => $("tip").hidden = true); document.addEventListener("keydown", e => { if (e.key === "Escape") $("tip").hidden = true; });
+for (const ev of ["mouseover", "click", "focusin"]) $("cal").addEventListener(ev, tip);
+$("cal").addEventListener("mouseleave", () => $("tip").hidden = true); document.addEventListener("keydown", e => { if (e.key === "Escape") $("tip").hidden = true; });
 
 // --- search / controls
 async function search() {
@@ -203,7 +247,9 @@ function pick(p, keepDate) {
   if (!keepDate) { const n = new Date(); n.setDate(n.getDate() - 7); st.y = n.getFullYear(); st.m = n.getMonth(); }
   draw();
 }
-function step(n) { st.m += n; if (st.m < 0) { st.m = 11; st.y--; } if (st.m > 11) { st.m = 0; st.y++; } draw(); }
+function step(n) { if (st.view === "year") st.y += n; else { st.m += n; if (st.m < 0) { st.m = 11; st.y--; } if (st.m > 11) { st.m = 0; st.y++; } } draw(); }
+$("vM").onclick = () => { st.view = "month"; draw(); }; $("vY").onclick = () => { st.view = "year"; draw(); };
+$("colorBy").onchange = e => { st.color = e.target.value; draw(); };
 $("go").onclick = search; $("q").addEventListener("keydown", e => { if (e.key === "Enter") search(); });
 $("prev").onclick = () => step(-1); $("next").onclick = () => step(1);
 function unit(u) { st.unit = u; $("uF").classList.toggle("on", u === "F"); $("uC").classList.toggle("on", u === "C"); draw(); }
